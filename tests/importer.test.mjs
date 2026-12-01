@@ -4,16 +4,49 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 let ready;
+let renderSettings;
 globalThis.Hooks = {
+    on(name, callback) {
+        assert.equal(name, "renderSettings");
+        renderSettings = callback;
+    },
     once(name, callback) {
         assert.equal(name, "ready");
         ready = callback;
     }
 };
 
+function createTestElement(tagName) {
+    const listeners = new Map();
+    return {
+        nodeType: 1,
+        tagName: tagName.toUpperCase(),
+        id: "",
+        children: [],
+        classList: { add() {} },
+        listeners,
+        addEventListener(name, callback) {
+            listeners.set(name, callback);
+        },
+        append(...elements) {
+            this.children.push(...elements);
+        },
+        prepend(element) {
+            this.children.unshift(element);
+        },
+        querySelector(selector) {
+            if (selector.startsWith("#") && this.id === selector.slice(1)) return this;
+            return this.children
+                .map(element => element.querySelector?.(selector))
+                .find(Boolean) ?? null;
+        }
+    };
+}
+
 let clicked = false;
 globalThis.document = {
-    createElement() {
+    createElement(tagName) {
+        if (tagName !== "input") return createTestElement(tagName);
         return {
             addEventListener() {},
             click() {
@@ -48,7 +81,7 @@ globalThis.foundry = {
 };
 
 globalThis.CONFIG = { DND5E: { traits: {}, advancementTypes: { Size: {}, Trait: {} } } };
-globalThis.ui = { notifications: { info() {}, warn() {} } };
+globalThis.ui = { notifications: { info() {}, warn() {}, error() {} } };
 globalThis.Dialog = { confirm: async () => true };
 globalThis.fetch = async url => {
     const prefix = new URL("../data/5etools/", import.meta.url).href;
@@ -140,11 +173,36 @@ test("resolves class features from the exported edition rather than another edit
 
 test("initialization loads the module graph and registers the existing namespace", async () => {
     assert.equal(typeof ready, "function");
+    assert.equal(typeof renderSettings, "function");
     ready();
     assert.equal(game.rolforge.existing, true);
     assert.equal(typeof game.rolforge.importer.open, "function");
     await game.rolforge.importer.open();
     assert.equal(clicked, true);
+});
+
+test("settings adds one import button and opens the existing importer", async () => {
+    const settingsRoot = createTestElement("div");
+    renderSettings({}, settingsRoot);
+    renderSettings({ element: settingsRoot }, settingsRoot);
+
+    assert.equal(settingsRoot.children.length, 1);
+    const button = settingsRoot.querySelector("#rolforge-import-character");
+    assert.ok(button);
+
+    let openCount = 0;
+    const originalOpen = game.rolforge.importer.open;
+    game.rolforge.importer.open = async () => {
+        openCount += 1;
+    };
+
+    try {
+        await button.listeners.get("click")();
+    } finally {
+        game.rolforge.importer.open = originalOpen;
+    }
+
+    assert.equal(openCount, 1);
 });
 
 for (const version of ["5.3.0", "6.0.0"]) {

@@ -14,11 +14,12 @@ Las rutas para ambas versiones se han probado con simulaciones; aún falta valid
 
 1. Copia el módulo en `Data/modules/rolforge-importer/` y actívalo en el mundo.
 2. Exporta el personaje desde RolForge.
-3. Con el mundo cargado, ejecuta `game.rolforge.importer.open()` en la consola del navegador, selecciona el JSON y confirma la creación del Actor.
-4. Revisa los avisos de Foundry y la consola si faltó algún dato o no se pudo convertir una regla.
+3. Con el mundo cargado, abre la pestaña **Settings/Configuración** de Foundry y pulsa **Importar personaje** en la sección RolForge.
+4. Selecciona el JSON y confirma la creación del Actor. Como alternativa, puedes abrir el selector desde la consola con `game.rolforge.importer.open()` una vez que el mundo haya terminado de cargar.
+5. Revisa los avisos de Foundry y la consola si faltó algún dato o no se pudo convertir una regla.
 
 El límite de tamaño del archivo es 25 MB. El módulo crea un Actor nuevo; no actualiza personajes importados anteriormente.
-Si `game.rolforge` no está definido, comprueba que el módulo esté activado, actualiza sus archivos en la carpeta de datos de Foundry y recarga el mundo. Si persiste, revisa los errores anteriores de carga del módulo en la consola.
+La API `game.rolforge.importer` se registra en el hook `ready`; no está disponible antes de que el mundo termine de cargar. Si sigue sin estar definida después, comprueba que el módulo esté activado, actualiza sus archivos en la carpeta de datos de Foundry y revisa los errores de carga anteriores en la consola.
 La copia instalada debe incluir también la carpeta `data/5etools` completa. Tras actualizar el módulo, recarga el mundo y vuelve a importar el personaje: los Actores existentes no se modifican.
 
 ## Flujo de resolución
