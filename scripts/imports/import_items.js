@@ -1,6 +1,7 @@
 import {
     resolveAndPrepareItem
 } from "../utils/import_utils.js";
+import { warnImport } from "../utils/import_report.js";
 
 export async function importItems(actor, exportedItems) {
     if (!Array.isArray(exportedItems) || !exportedItems.length) {
@@ -13,11 +14,27 @@ export async function importItems(actor, exportedItems) {
     const documents = [];
 
     for (const exportedItem of exportedItems) {
+        const name = exportedItem.entity_name ?? exportedItem.name;
+        if (!name) {
+            warnImport("Se omitió un objeto exportado sin nombre.");
+            continue;
+        }
+        const requestedType = String(
+            exportedItem.source_type ??
+            exportedItem.entity_type ??
+            exportedItem.type ??
+            ""
+        ).toLowerCase();
+        const itemType = [
+            "weapon", "equipment", "tool", "consumable", "container", "loot"
+        ].includes(requestedType) ? requestedType : "item";
         try {
             const resolved = await resolveAndPrepareItem({
-                entity_type: "item",
-                entity_name: exportedItem.name,
-                name: exportedItem.name,
+                ...exportedItem,
+                source_type: itemType,
+                entity_type: itemType,
+                entity_name: name,
+                name,
                 source: exportedItem.source,
                 source_id: exportedItem.source_id
             });
@@ -31,20 +48,22 @@ export async function importItems(actor, exportedItems) {
 
             itemData.system ??= {};
 
-            if (
-                exportedItem.quantity !== undefined &&
-                "quantity" in itemData.system
-            ) {
-                itemData.system.quantity =
-                    Number(exportedItem.quantity);
+            if (exportedItem.quantity !== undefined) {
+                const quantity = Number(exportedItem.quantity);
+                if (Number.isFinite(quantity) && quantity >= 0) {
+                    itemData.system.quantity = quantity;
+                } else {
+                    warnImport(`Cantidad inválida para ${name}: ${exportedItem.quantity}.`);
+                }
             }
 
-            if (
-                exportedItem.equipped !== undefined &&
-                "equipped" in itemData.system
-            ) {
-                itemData.system.equipped =
-                    Boolean(Number(exportedItem.equipped));
+            if (exportedItem.equipped !== undefined &&
+                ["weapon", "equipment", "tool"].includes(itemData.type)) {
+                itemData.system.equipped = typeof exportedItem.equipped === "boolean"
+                    ? exportedItem.equipped
+                    : ["1", "true", "yes"].includes(
+                        String(exportedItem.equipped).toLowerCase()
+                    );
             }
 
             documents.push(itemData);
@@ -53,17 +72,12 @@ export async function importItems(actor, exportedItems) {
                 `[RolForge] Item encontrado: ${document.name} (${document.type})`
             );
         } catch (error) {
-            console.error(
-                `[RolForge] Error importando item ${exportedItem.name}:`,
-                error
-            );
+            warnImport(`Error importando item ${name}.`, error);
         }
     }
 
     if (!documents.length) {
-        console.warn(
-            "[RolForge] No se pudo resolver ningún item."
-        );
+        warnImport("No se pudo resolver ningún item.");
         return 0;
     }
 

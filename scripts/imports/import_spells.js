@@ -1,6 +1,7 @@
 import {
     resolveAndPrepareItem
 } from "../utils/import_utils.js";
+import { warnImport } from "../utils/import_report.js";
 
 export async function importSpells(actor, spells) {
     if (!Array.isArray(spells) || !spells.length) {
@@ -11,13 +12,20 @@ export async function importSpells(actor, spells) {
     }
 
     const documents = [];
+    const imported = new Set();
 
     for (const exportedSpell of spells) {
+        const name = exportedSpell.entity_name ?? exportedSpell.name;
+        if (!name) {
+            warnImport("Se omitió un conjuro exportado sin nombre.");
+            continue;
+        }
         try {
             const resolved = await resolveAndPrepareItem({
+                ...exportedSpell,
                 entity_type: "spell",
-                entity_name: exportedSpell.name,
-                name: exportedSpell.name,
+                entity_name: name,
+                name,
                 source: exportedSpell.source,
                 source_id: exportedSpell.source_id
             });
@@ -25,34 +33,31 @@ export async function importSpells(actor, spells) {
             if (!resolved) continue;
 
             const {
+                entity,
                 document,
                 itemData
             } = resolved;
 
             if (document.type !== "spell") {
-                console.warn(
-                    `[RolForge] ${exportedSpell.name} encontrado como ${document.type}, no como spell.`
-                );
+                warnImport(`"${name}" se encontró como ${document.type}, no como spell.`);
                 continue;
             }
 
+            const key = `${itemData.name.toLowerCase()}|${String(entity.source ?? "").toLowerCase()}`;
+            if (imported.has(key)) continue;
+            imported.add(key);
             documents.push(itemData);
 
             console.log(
                 `[RolForge] Hechizo encontrado: ${document.name}`
             );
         } catch (error) {
-            console.error(
-                `[RolForge] Error importando hechizo ${exportedSpell.name}:`,
-                error
-            );
+            warnImport(`Error importando hechizo ${name}.`, error);
         }
     }
 
     if (!documents.length) {
-        console.warn(
-            "[RolForge] No se pudo importar ningún hechizo."
-        );
+        warnImport("No se pudo importar ningún hechizo.");
         return 0;
     }
 

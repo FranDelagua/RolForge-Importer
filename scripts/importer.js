@@ -3,7 +3,15 @@ import { importClass } from "./imports/import_class.js";
 import { importFeats } from "./imports/import_feats.js";
 import { importSpells } from "./imports/import_spells.js";
 import { importItems } from "./imports/import_items.js";
-import { MODULE_ID } from "./utils/import_utils.js";
+import {
+    getImportReport,
+    MODULE_ID,
+    prepareActorImages,
+    validateImportedActor,
+    warnImport
+} from "./utils/import_utils.js";
+import { resetImportReport } from "./utils/import_report.js";
+import { expandSourceEntities } from "./five_tools.js";
 
 const ABILITIES = {
     strength: "str",
@@ -14,7 +22,28 @@ const ABILITIES = {
     charisma: "cha"
 };
 
+function entityTypeOf(entity) {
+    return String(
+        entity.source_type ??
+        entity.entity_type ??
+        entity.type ??
+        ""
+    ).toLowerCase();
+}
+
+function additionalEntities(entities, exported) {
+    return entities.filter(entity => !exported.some(value => {
+        const entityName = String(entity.entity_name ?? entity.name ?? "").trim().toLowerCase();
+        const exportedName = String(value.entity_name ?? value.name ?? "").trim().toLowerCase();
+        if (!entityName || entityName !== exportedName) return false;
+        const entitySource = String(entity.source ?? entity.identity?.source ?? "").toLowerCase();
+        const exportedSource = String(value.source ?? value.identity?.source ?? "").toLowerCase();
+        return !entitySource || !exportedSource || entitySource === exportedSource;
+    }));
+}
+
 export class RolForgeImporter {
+    static MAX_IMPORT_SIZE = 25 * 1024 * 1024;
 
     static async open() {
         const input = document.createElement("input");
@@ -50,9 +79,9 @@ export class RolForgeImporter {
             file.name
         );
 
-        if (file.size > 5 * 1024 * 1024) {
+        if (file.size > this.MAX_IMPORT_SIZE) {
             throw new Error(
-                "El archivo supera el límite de 5 MB."
+                "El archivo supera el límite de 25 MB."
             );
         }
 
@@ -252,6 +281,8 @@ export class RolForgeImporter {
     static async importCharacter(data) {
         const c = data.character;
 
+        resetImportReport();
+
         if (!game.user.can("ACTOR_CREATE")) {
             throw new Error(
                 "No tienes permisos para crear Actores en este mundo."
@@ -263,12 +294,19 @@ export class RolForgeImporter {
                 "RolForge Importer requiere el sistema dnd5e."
             );
         }
+        const systemMajor = Number.parseInt(game.system.version?.split(".")[0], 10);
+        const systemMinor = Number.parseInt(game.system.version?.split(".")[1], 10);
+        if (!(systemMajor === 6 || (systemMajor === 5 && systemMinor === 3))) {
+            throw new Error(
+                `RolForge Importer requiere dnd5e 5.3.x o 6.x; la versión activa es ${game.system.version ?? "desconocida"}.`
+            );
+        }
 
         console.log(
             `[RolForge] Creando Actor: ${c.name}`
         );
 
-        const actor = await Actor.create({
+        const actorData = {
             name: c.name.trim(),
             type: "character",
             flags: {
@@ -276,11 +314,13 @@ export class RolForgeImporter {
                     imported: true,
                     version: data.version,
                     format: data.format,
-                    importedAt: new Date().toISOString(),
-                    originalData: data
+                    importedAt: new Date().toISOString()
                 }
             }
-        });
+        };
+        await prepareActorImages(actorData, c);
+
+        const actor = await Actor.create(actorData);
 
         if (!actor) {
             throw new Error(
@@ -292,7 +332,15 @@ export class RolForgeImporter {
         // BASE
         // =====================================================
 
-        await importBase(actor, data);
+        const entities = await expandSourceEntities(
+            data.entities ?? [],
+            c.level
+        );
+        const importData = {
+            ...data,
+            entities
+        };
+        await importBase(actor, importData);
 
         // =====================================================
         // CLASE / SUBCLASE
@@ -300,7 +348,7 @@ export class RolForgeImporter {
 
         const classResult = await importClass(
             actor,
-            data.entities ?? [],
+            entities,
             c.level
         );
 
@@ -310,7 +358,7 @@ export class RolForgeImporter {
 
         await importFeats(
             actor,
-            data.entities ?? [],
+            entities,
             data.choices ?? []
         );
 
@@ -318,29 +366,47 @@ export class RolForgeImporter {
         // HECHIZOS
         // =====================================================
 
+        const entitySpells = additionalEntities(
+            entities.filter(entity => entityTypeOf(entity) === "spell"),
+            data.spells ?? []
+        );
         await importSpells(
             actor,
-            data.spells ?? []
+            [...entitySpells, ...(data.spells ?? [])]
         );
 
         // =====================================================
         // EQUIPO
         // =====================================================
 
-        await importItems(
-            actor,
+        const entityItems = additionalEntities(
+            entities.filter(entity =>
+                ["item", "weapon", "equipment", "tool", "consumable", "container", "loot"]
+                    .includes(entityTypeOf(entity))
+            ),
             data.items ?? []
         );
+        await importItems(
+            actor,
+            [...entityItems, ...(data.items ?? [])]
+        );
+
+        await validateImportedActor(actor, importData);
 
         if (!classResult.classImported) {
-            console.warn(
-                "[RolForge] No se pudo resolver la clase del personaje."
-            );
+            warnImport("No se pudo resolver una clase del personaje.");
         }
 
         console.log(
             `[RolForge] Importación terminada: ${actor.name}`
         );
+        const report = getImportReport();
+        if (report.length) {
+            console.warn("[RolForge] Resumen de información no importada:", report);
+            ui.notifications.warn(
+                `RolForge: importación completada con ${report.length} aviso(s). Revisa la consola para ver qué faltó.`
+            );
+        }
 
         console.log(
             `[RolForge] Resultado clase:`,

@@ -1,6 +1,7 @@
 import {
     resolveAndPrepareItem
 } from "../utils/import_utils.js";
+import { warnImport } from "../utils/import_report.js";
 
 export async function importClass(actor, entities, characterLevel) {
     if (!Array.isArray(entities)) {
@@ -11,9 +12,12 @@ export async function importClass(actor, entities, characterLevel) {
     }
 
     const classEntities = entities.filter(entity => {
-        const type =
+        const type = String(
+            entity.source_type ??
             entity.entity_type ??
-            entity.type;
+            entity.type ??
+            ""
+        ).toLowerCase();
 
         return type === "class" || type === "subclass";
     });
@@ -42,9 +46,7 @@ export async function importClass(actor, entities, characterLevel) {
                 entity.entity_type === "class" &&
                 document.type !== "class"
             ) {
-                console.warn(
-                    `[RolForge] ${entity.name} encontrado como ${document.type}, no como class.`
-                );
+                warnImport(`"${entity.name}" se encontró como ${document.type}, no como class.`);
                 continue;
             }
 
@@ -52,9 +54,7 @@ export async function importClass(actor, entities, characterLevel) {
                 entity.entity_type === "subclass" &&
                 document.type !== "subclass"
             ) {
-                console.warn(
-                    `[RolForge] ${entity.name} encontrado como ${document.type}, no como subclass.`
-                );
+                warnImport(`"${entity.name}" se encontró como ${document.type}, no como subclass.`);
                 continue;
             }
 
@@ -62,10 +62,7 @@ export async function importClass(actor, entities, characterLevel) {
                 entity.entity_type === "class" &&
                 itemData.system
             ) {
-                if ("levels" in itemData.system) {
-                    itemData.system.levels = Number(characterLevel);
-                }
-
+                itemData.system.levels = Number(characterLevel);
                 classImported = true;
             }
 
@@ -79,8 +76,8 @@ export async function importClass(actor, entities, characterLevel) {
                 `[RolForge] Clase/subclase encontrada: ${document.name} (${document.type})`
             );
         } catch (error) {
-            console.error(
-                `[RolForge] Error importando clase/subclase ${sourceEntity.entity_name ?? sourceEntity.name}:`,
+            warnImport(
+                `Error importando clase/subclase ${sourceEntity.entity_name ?? sourceEntity.name}.`,
                 error
             );
         }
