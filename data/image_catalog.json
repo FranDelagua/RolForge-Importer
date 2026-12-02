@@ -1,0 +1,12 @@
+{
+    "_comment": "Mappings explícitos y justificados: 'source|name' -> ruta, o { path, match, note }. match: 'exact' (por defecto) o 'related'. Solo rutas locales ya incluidas en Foundry o el sistema; no añadir activos de 5etools/WotC.",
+    "feat": {
+        "PHB|Inspiring Leader": {
+            "path": "icons/magic/control/control-influence-rally-purple.webp",
+            "match": "related",
+            "note": "Provisional, solo prueba técnica: no es la imagen del feat ni hay documento dnd5e que la asocie."
+        }
+    },
+    "species": {},
+    "background": {}
+}

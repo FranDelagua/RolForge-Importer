@@ -1,4 +1,5 @@
-import { get5etoolsData, get5etoolsImage, sourceDescription } from "../five_tools.js";
+import { get5etoolsData, sourceDescription } from "../five_tools.js";
+import { ImageResolver } from "./image_resolver.js";
 import { getImportReport, MODULE_ID, warnImport } from "./import_report.js";
 
 export { getImportReport, MODULE_ID, warnImport };
@@ -10,10 +11,6 @@ const LEGACY_SOURCES = new Set([
 
 const FALLBACK_ITEM_IMG = "icons/svg/item-bag.svg";
 const FALLBACK_ACTOR_IMG = "icons/svg/mystery-man.svg";
-const IMAGE_SIZE_LIMIT = 12 * 1024 * 1024;
-const IMAGE_TYPES = new Set([
-    "image/avif", "image/gif", "image/jpeg", "image/png", "image/webp"
-]);
 const compendiumIndexCache = new WeakMap();
 
 export function inferRules(source) {
@@ -870,55 +867,29 @@ export function applyRolForgeFlags(itemData, document, entity) {
     return itemData;
 }
 
-async function localizeImage(url, fallback, label) {
-    if (!url) return fallback;
-    if (/^(icons|systems|modules|worlds|assets)\//i.test(url) && !url.includes("..")) return url;
-    if (!/^https?:\/\//i.test(url) && !/^data:image\//i.test(url)) {
-        warnImport(`La imagen de "${label}" tiene una URL no válida; se usará el icono alternativo.`);
-        return fallback;
-    }
-
-    try {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const blob = await response.blob();
-        if (blob.size > IMAGE_SIZE_LIMIT) {
-            throw new Error(`La imagen supera el límite de ${IMAGE_SIZE_LIMIT / 1024 / 1024} MB`);
-        }
-        if (!IMAGE_TYPES.has(blob.type)) {
-            throw new Error(`Tipo de imagen no admitido: ${blob.type || "desconocido"}`);
-        }
-        if (!game.world?.id || typeof FilePicker === "undefined" || typeof FilePicker.upload !== "function") {
-            throw new Error("FilePicker.upload o el mundo activo no están disponibles");
-        }
-
-        const extension = blob.type.split("/")[1].replace("jpeg", "jpg");
-        const fileName = `${slug(label) || "asset"}-${foundry.utils.randomID()}.${extension}`;
-        const file = new File([blob], fileName, { type: blob.type });
-        const path = `worlds/${game.world.id}/assets/rolforge`;
-        const result = await FilePicker.upload("data", path, file, {}, { notify: false });
-        if (!result?.path) throw new Error("Foundry no devolvió la ruta de la imagen subida");
-        return result.path;
-    } catch (error) {
-        warnImport(`No se pudo descargar o guardar la imagen de "${label}"; se usará un icono válido de Foundry.`, error);
-        return fallback;
-    }
-}
-
 export async function prepareActorImages(actorData, character) {
     const image = character.image ?? character.img ?? character.portrait;
-    const tokenImage = character.token_image ?? character.tokenImage ?? image;
-    const actorImageUrl = get5etoolsImage({ image }, null, null, null);
-    const tokenImageUrl = get5etoolsImage({ image: tokenImage }, null, null, null);
-    if (!actorImageUrl) warnImport(`El personaje "${character.name}" no incluye imagen de Actor.`);
-    actorData.img = await localizeImage(actorImageUrl, FALLBACK_ACTOR_IMG, character.name);
+    const tokenImage = character.token_image ?? character.tokenImage;
+    actorData.img = await ImageResolver.resolve({
+        type: "character",
+        name: character.name,
+        source: character.source,
+        image,
+        foundryImage: actorData.img,
+        fallback: FALLBACK_ACTOR_IMG
+    });
     actorData.prototypeToken ??= {};
     actorData.prototypeToken.texture ??= {};
-    actorData.prototypeToken.texture.src = await localizeImage(
-        tokenImageUrl,
-        actorData.img || FALLBACK_ACTOR_IMG,
-        `${character.name} token`
-    );
+    actorData.prototypeToken.texture.src = tokenImage
+        ? await ImageResolver.resolve({
+            type: "token",
+            name: character.name,
+            source: character.source,
+            image: tokenImage,
+            foundryImage: actorData.prototypeToken.texture.src,
+            fallback: actorData.img
+        })
+        : actorData.img;
 }
 
 export async function resolveAndPrepareItem(sourceEntity) {
@@ -929,6 +900,8 @@ export async function resolveAndPrepareItem(sourceEntity) {
     const itemData = document._rolforgeItemData
         ? safeClone(document._rolforgeItemData)
         : canonicalItemData(document);
+    const foundryImage = document._rolforgeItemData ? null : itemData.img;
+    const foundrySource = document._rolforgeItemData ? null : itemData.system?.source;
     const fiveToolsData = await get5etoolsData(entity);
     const description = sourceDescription(entity, fiveToolsData.source, fiveToolsData.fluff);
 
@@ -942,15 +915,17 @@ export async function resolveAndPrepareItem(sourceEntity) {
 
     applySidecar(itemData, fiveToolsData.foundry);
     await addItemAdvancements(itemData, entity, fiveToolsData.source);
-    const image = get5etoolsImage(entity, fiveToolsData.source, fiveToolsData.fluff, fiveToolsData.foundry);
-    if (image) {
-        itemData.img = await localizeImage(image, FALLBACK_ITEM_IMG, entity.name);
-    } else if (!itemData.img) {
-        itemData.img = FALLBACK_ITEM_IMG;
-        warnImport(`"${entity.name}" no tiene imagen; se asignó el icono alternativo de Foundry.`);
-    } else if (itemData.flags?.[MODULE_ID]?.custom && itemData.img === FALLBACK_ITEM_IMG) {
-        warnImport(`"${entity.name}" no tiene imagen de origen; se asignó el icono alternativo de Foundry.`);
-    }
+    itemData.img = await ImageResolver.resolve({
+        type: sourceEntityType(entity),
+        name: entity.name,
+        source: entity.source,
+        image: entity.image ?? entity.img ?? entity.identity?.image,
+        sidecarImage: fiveToolsData.foundry?.img,
+        fluff: fiveToolsData.fluff,
+        foundryImage: foundryImage === FALLBACK_ITEM_IMG ? null : foundryImage,
+        foundrySource,
+        fallback: FALLBACK_ITEM_IMG
+    });
 
     applyRolForgeFlags(itemData, document, entity);
     return { entity, document, itemData };

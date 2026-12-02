@@ -214,6 +214,60 @@ async function getRelatedRecord(entity, definitions) {
     }
 }
 
+const MAX_FLUFF_COPY_DEPTH = 5;
+
+function sameRecord(entry, name, source) {
+    return normalize(entry?.name) === normalize(name) && normalize(entry?.source) === normalize(source);
+}
+
+function nestedImages(value, depth = 0) {
+    if (depth > 8 || !value || typeof value !== "object") return [];
+    if (Array.isArray(value)) return value.flatMap(item => nestedImages(item, depth + 1));
+    if (value.type === "image") return [value];
+    return nestedImages(value.entries, depth + 1);
+}
+
+// Reproduce la parte de _copy/_mod de 5etools que afecta a las imágenes: las propias sustituyen
+// a las heredadas y _mod.images solo admite appendArr/prependArr; otros modos se ignoran.
+function collectFluffImages(entry, entries, depth = 0, seen = new Set()) {
+    const key = `${normalize(entry?.name)}|${normalize(entry?.source)}`;
+    if (!entry || depth > MAX_FLUFF_COPY_DEPTH || seen.has(key)) return [];
+    seen.add(key);
+
+    let images = Array.isArray(entry.images) ? [...entry.images] : null;
+    const copy = entry._copy;
+    if (copy && typeof copy === "object") {
+        const base = entries.find(candidate => sameRecord(candidate, copy.name, copy.source));
+        const inherited = base ? collectFluffImages(base, entries, depth + 1, seen) : [];
+        images ??= inherited;
+        const mods = [copy._mod?.images].flat().filter(mod => mod && typeof mod === "object");
+        for (const mod of mods) {
+            const items = [mod.items].flat().filter(Boolean);
+            if (mod.mode === "appendArr") images = [...images, ...items];
+            else if (mod.mode === "prependArr") images = [...items, ...images];
+        }
+    }
+    images ??= [];
+    return images.length ? images : nestedImages(entry.entries);
+}
+
+export async function getImageFluff(entity) {
+    if (!entitySource(entity)) return null;
+    const definition = FLUFF_FILES[entityType(entity)];
+    if (!definition?.[1]) return null;
+    const [path, keys] = definition;
+    try {
+        const entries = getEntries(await loadJson(path), keys);
+        const entry = findBestMatch(entries, entity, { strictSource: true });
+        return entry ? { name: entry.name, source: entry.source, images: collectFluffImages(entry, entries) } : null;
+    } catch (error) {
+        if (!String(error.message).includes("HTTP 404")) {
+            warnImport(`No se pudieron cargar las imágenes fluff (${path}) para "${entityName(entity)}".`, error);
+        }
+        return null;
+    }
+}
+
 async function getSpellFluff(entity) {
     const source = entitySource(entity);
     if (!source) return null;
@@ -525,38 +579,6 @@ function renderEntry(entry) {
 export function format5etoolsEntries(entries) {
     if (entries === null || entries === undefined) return "";
     return renderEntry(entries);
-}
-
-function imageUrl(value) {
-    if (!value) return null;
-    if (typeof value === "string") {
-        if (/^(https?:|data:image\/)/i.test(value)) return value;
-        if (/^(icons|systems|modules|worlds|assets)\//i.test(value) && !value.includes("..")) return value;
-        return `https://5e.tools/img/${encodeURI(value.replace(/^\/+/, ""))}`;
-    }
-    if (typeof value !== "object") return null;
-    if (typeof value.data === "string") return value.data;
-    const href = value.href ?? value;
-    if (typeof href === "string") return imageUrl(href);
-    if (href.url || href.src) return imageUrl(href.url ?? href.src);
-    if (href.path) {
-        if (/^(icons|systems|modules|worlds|assets)\//i.test(href.path) && !href.path.includes("..")) return href.path;
-        return href.type === "external"
-            ? imageUrl(href.path)
-            : imageUrl(href.path);
-    }
-    return null;
-}
-
-export function get5etoolsImage(entity, sourceData, fluff, foundryData) {
-    const direct = entity.image ?? entity.img ?? entity.identity?.image;
-    if (direct) return imageUrl(direct);
-    if (/^(https?:|data:image\/)/i.test(foundryData?.img ?? "")) return foundryData.img;
-
-    const fluffImage = fluff?.images?.find(image => image.href)?.href;
-    if (fluffImage) return imageUrl(fluffImage);
-    const sourceImage = sourceData?.images?.find(image => image.href)?.href;
-    return sourceImage ? imageUrl(sourceImage) : null;
 }
 
 export function sourceDescription(entity, sourceData, fluff) {

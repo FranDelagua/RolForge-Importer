@@ -1,4 +1,10 @@
 import { RolForgeImporter } from "./importer.js";
+import {
+    FEAT_ICON_CATALOG_SETTING,
+    FLUFF_IMAGE_DIRECTORY_SETTING,
+    IMAGE_MANIFEST_SETTING
+} from "./utils/image_resolver.js";
+import { MODULE_ID } from "./utils/import_report.js";
 
 const SETTINGS_SECTION_ID = "rolforge-settings-section";
 const IMPORT_BUTTON_ID = "rolforge-import-character";
@@ -53,6 +59,33 @@ function renderSettings(app, html) {
 
 Hooks.on("renderSettings", renderSettings);
 console.log("[RolForge] Settings UI registrada");
+
+Hooks.once("init", () => {
+    game.settings.register(MODULE_ID, IMAGE_MANIFEST_SETTING, {
+        name: "Manifiesto local de imágenes",
+        hint: "Ruta local al archivo JSON que relaciona tipo, nombre y fuente con imágenes autorizadas.",
+        scope: "world",
+        config: true,
+        type: String,
+        default: ""
+    });
+    game.settings.register(MODULE_ID, FLUFF_IMAGE_DIRECTORY_SETTING, {
+        name: "Directorio local de imágenes fluff",
+        hint: "Directorio local que contiene las rutas de imágenes indicadas en los datos fluff.",
+        scope: "world",
+        config: true,
+        type: String,
+        default: "assets/rolforge/images"
+    });
+    game.settings.register(MODULE_ID, FEAT_ICON_CATALOG_SETTING, {
+        name: "Catálogo local de iconos de dotes",
+        hint: "Ruta opcional a un JSON local que relaciona source y nombre con un icono.",
+        scope: "world",
+        config: true,
+        type: String,
+        default: ""
+    });
+});
 
 Hooks.once("ready", () => {
     game.rolforge ??= {};

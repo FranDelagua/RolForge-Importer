@@ -4,6 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 let ready;
+let init;
 let renderSettings;
 globalThis.Hooks = {
     on(name, callback) {
@@ -11,8 +12,11 @@ globalThis.Hooks = {
         renderSettings = callback;
     },
     once(name, callback) {
-        assert.equal(name, "ready");
-        ready = callback;
+        if (name === "init") init = callback;
+        else {
+            assert.equal(name, "ready");
+            ready = callback;
+        }
     }
 };
 
@@ -44,6 +48,10 @@ function createTestElement(tagName) {
 }
 
 let clicked = false;
+let imageManifest = "";
+let fluffImageDirectory = "assets/rolforge/images";
+const imageManifests = new Map();
+const localImages = new Set();
 globalThis.document = {
     createElement(tagName) {
         if (tagName !== "input") return createTestElement(tagName);
@@ -62,7 +70,13 @@ globalThis.game = {
     packs: [],
     user: { can: () => true },
     system: { id: "dnd5e", version: "5.3.0" },
-    world: { id: "test" }
+    world: { id: "test" },
+    settings: {
+        register() {},
+        get: (_module, key) => ({
+            imageManifest, fluffImageDirectory, featIconCatalog: ""
+        })[key]
+    }
 };
 
 globalThis.foundry = {
@@ -83,7 +97,13 @@ globalThis.foundry = {
 globalThis.CONFIG = { DND5E: { traits: {}, advancementTypes: { Size: {}, Trait: {} } } };
 globalThis.ui = { notifications: { info() {}, warn() {}, error() {} } };
 globalThis.Dialog = { confirm: async () => true };
-globalThis.fetch = async url => {
+globalThis.fetch = async (url, options = {}) => {
+    if (imageManifests.has(url)) {
+        return { ok: true, json: async () => imageManifests.get(url) };
+    }
+    if (options.method === "HEAD") {
+        return { ok: localImages.has(url), status: localImages.has(url) ? 200 : 404 };
+    }
     const prefix = new URL("../data/5etools/", import.meta.url).href;
     if (!String(url).startsWith(prefix)) return { ok: false, status: 404 };
     try {
@@ -172,6 +192,8 @@ test("resolves class features from the exported edition rather than another edit
 });
 
 test("initialization loads the module graph and registers the existing namespace", async () => {
+    assert.equal(typeof init, "function");
+    init();
     assert.equal(typeof ready, "function");
     assert.equal(typeof renderSettings, "function");
     ready();
@@ -203,6 +225,107 @@ test("settings adds one import button and opens the existing importer", async ()
     }
 
     assert.equal(openCount, 1);
+});
+
+test("passes real fluff images to imported feats, species and backgrounds", async () => {
+    const { resolveAndPrepareItem } = await import("../scripts/utils/import_utils.js");
+    const cases = [
+        ["feat", "Inspiring Leader", "PHB", "feats/PHB/Inspiring Leader.webp"],
+        ["species", "Simic Hybrid", "GGR", "races/GGR/Simic Hybrid.webp"],
+        ["background", "Soldier", "XPHB", "backgrounds/XPHB/Soldier.webp"],
+        ["background", "Zhentarim Mercenary", "FRHoF", "backgrounds/FRHoF/Zhentarim Mercenary.webp"]
+    ];
+    for (const [type, name, source, relative] of cases) {
+        const path = `${fluffImageDirectory}/${relative}`;
+        localImages.add(path);
+        const result = await resolveAndPrepareItem({ entity_type: type, entity_name: name, source });
+        assert.ok(result, `${name}|${source} should resolve`);
+        assert.equal(result.itemData.img, path);
+    }
+    const data = characterData({
+        entity_type: cases[0][0], entity_name: cases[0][1], source: cases[0][2]
+    });
+    data.entities.push(...cases.slice(1).map(([type, name, source]) => ({
+        entity_type: type, entity_name: name, source
+    })));
+    const actor = await importCharacter(data);
+    for (const [, name, , relative] of cases) {
+        assert.equal(actor.items.find(item => item.name === name)?.img, `${fluffImageDirectory}/${relative}`);
+    }
+});
+
+test("does not use a compendium image from a conflicting source", async () => {
+    const { resolveAndPrepareItem } = await import("../scripts/utils/import_utils.js");
+    const image = "worlds/test/soldier-xphb.webp";
+    localImages.add(image);
+    const entry = { _id: "soldier", name: "Soldier", type: "background" };
+    const document = {
+        type: "background",
+        toObject: () => ({
+            ...entry, img: image,
+            system: { source: { book: "XPHB", rules: "2024" }, description: { value: "" } }
+        })
+    };
+    game.packs = [{
+        documentName: "Item",
+        collection: "test.backgrounds24",
+        getIndex: async () => [entry],
+        getDocument: async () => document
+    }];
+    try {
+        const result = await resolveAndPrepareItem({
+            entity_type: "background", entity_name: "Soldier", source: "PHB"
+        });
+        assert.equal(result.itemData.img, "icons/svg/item-bag.svg");
+    } finally {
+        game.packs = [];
+    }
+});
+
+test("imports species, spell and equipment using the configured local image manifest", async () => {
+    imageManifest = "worlds/test/rolforge/images.json";
+    imageManifests.set(imageManifest, [
+        { type: "species", name: "Human", source: "PHB", img: "worlds/test/human.webp" },
+        { type: "spell", name: "Fireball", source: "PHB", img: "worlds/test/fireball.webp" },
+        { type: "item", name: "Dagger", source: "PHB", img: "worlds/test/dagger.webp" }
+    ]);
+    for (const path of ["worlds/test/human.webp", "worlds/test/fireball.webp", "worlds/test/dagger.webp"]) {
+        localImages.add(path);
+    }
+    const items = [
+        { name: "Human", type: "race" },
+        { name: "Fireball", type: "spell" },
+        { name: "Dagger", type: "weapon" }
+    ];
+    game.packs = [{
+        documentName: "Item",
+        collection: "test.images",
+        getIndex: async () => items.map((item, index) => ({ ...item, _id: String(index) })),
+        getDocument: async id => ({
+            ...items[Number(id)],
+            documentName: "Item",
+            uuid: `Compendium.test.images.${id}`,
+            toObject: () => ({
+                ...items[Number(id)],
+                img: "icons/svg/item-bag.svg",
+                system: { description: { value: "Foundry description" }, advancement: {} },
+                effects: []
+            })
+        })
+    }];
+
+    try {
+        const data = characterData({ entity_type: "species", entity_name: "Human", source: "PHB" });
+        data.spells = [{ name: "Fireball", source: "PHB" }];
+        data.items = [{ name: "Dagger", type: "weapon", source: "PHB" }];
+        const actor = await importCharacter(data);
+        assert.equal(actor.items.find(item => item.name === "Human").img, "worlds/test/human.webp");
+        assert.equal(actor.items.find(item => item.name === "Fireball").img, "worlds/test/fireball.webp");
+        assert.equal(actor.items.find(item => item.name === "Dagger").img, "worlds/test/dagger.webp");
+    } finally {
+        imageManifest = "";
+        game.packs = [];
+    }
 });
 
 for (const version of ["5.3.0", "6.0.0"]) {

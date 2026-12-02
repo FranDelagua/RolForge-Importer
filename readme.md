@@ -41,7 +41,41 @@ Las búsquedas de compendios reutilizan índices en caché durante la sesión ac
 - **Dotes y rasgos:** Items de dnd5e, descripción, Advancement y Items concedidos cuando el compendio o los metadatos los permiten.
 - **Conjuros:** Items de compendio o personalizados, texto, nivel, escuela, tiempo de lanzamiento, alcance, duración, componentes y Activities/effects disponibles en el sidecar.
 - **Equipo:** Items de compendio o personalizados, cantidad, estado equipado, descripción, peso y rareza cuando aparecen en los datos de origen.
-- **Imágenes:** intenta guardar las imágenes exportadas o referenciadas por 5etools en `worlds/<mundo>/assets/rolforge`. Si la descarga o escritura no está permitida, asigna un icono de Foundry y registra un aviso.
+- **Imágenes:** utiliza imágenes locales proporcionadas por RolForge, datos Foundry, referencias `fluff`, catálogos locales o compendios; si no encuentra ninguna, usa un icono genérico. No descarga imágenes remotas.
+
+## Imágenes locales autorizadas
+
+Coloca tus imágenes autorizadas en el directorio de datos de Foundry y crea allí un manifiesto JSON. Por ejemplo, `worlds/mi-mundo/rolforge/imagenes.json`:
+
+```json
+[
+  { "type": "species", "name": "Human", "source": "PHB", "img": "worlds/mi-mundo/rolforge/human.webp" },
+  { "type": "spell", "name": "Fireball", "source": "PHB", "img": "worlds/mi-mundo/rolforge/fireball.webp" },
+  { "type": "item", "name": "Dagger", "source": "PHB", "img": "worlds/mi-mundo/rolforge/dagger.webp" }
+]
+```
+
+En **Configure Settings → RolForge Importer → Manifiesto local de imágenes**, indica la ruta del manifiesto relativa al directorio de datos, sin `Data/` inicial. Las rutas `img` también son relativas a ese directorio. La coincidencia distingue el tipo y el source; ignora mayúsculas y espacios externos. Si la entidad no tiene source, la entrada debe omitirlo o dejarlo vacío. `race` y `species` son equivalentes; `weapon`, `armor`, `equipment`, `tool`, `consumable`, `container` y `loot` se agrupan como `item`. `monster` equivale a `creature`, aunque este módulo todavía no importa criaturas.
+
+Para dotes, especies y trasfondos, el ajuste **Directorio local de imágenes fluff** indica la carpeta que contiene las rutas relativas de `fluff.images[].href.path`. Por defecto es `assets/rolforge/images`: por ejemplo, la referencia `races/GGR/Simic Hybrid.webp` se busca en `assets/rolforge/images/races/GGR/Simic Hybrid.webp`. El JSON no incluye esas imágenes: deben existir y ser accesibles en Foundry. Se comprueba nombre y `source`; las referencias externas no se utilizan. Se recorren `fluff.images[]` en orden (incluyendo las heredadas por `_copy`/`_mod.images` `appendArr`/`prependArr` y las imágenes anidadas en `entries`), se normaliza `\` a `/`, se descartan duplicados, rutas con `..`, absolutas o con esquema, y se devuelve la primera que exista. El directorio puede ser una lista separada por `;` (se prueban en orden). Si el archivo no existe con la extensión del JSON, se acepta una única alternativa `.webp/.png/.jpg/.jpeg/.avif` con el mismo nombre; si hay varias, se considera ambiguo y no se elige ninguna. `resolveDetailed()` añade `fluffPath` con la referencia original.
+
+Opcionalmente, **Catálogo local de iconos de dotes** puede apuntar a un archivo JSON local, por ejemplo `data/image-mappings/feat-icons.json` dentro de una carpeta accesible desde Foundry. No se proporciona ningún catálogo ni se generan iconos. Su formato es:
+
+```json
+{
+  "PHB": {
+    "Alert": "worlds/mi-mundo/rolforge/alert.webp"
+  }
+}
+```
+
+La ruta del catálogo y sus valores son relativos a los datos de Foundry; configura solo archivos que ya existan. La búsqueda distingue nombre y fuente, ignorando mayúsculas y espacios externos.
+
+Orden: imagen local o incorporada en el export → imagen de datos auxiliares Foundry → imagen local referenciada por `fluff` → catálogo de dotes → manifiesto local → catálogo incluido `data/image_catalog.json` → proveedores registrados → imagen local del compendio → icono genérico. Si el compendio declara otra fuente o edición conocida, su imagen se omite. Se comprueba que las rutas locales sean accesibles; si falta una imagen o un catálogo es inválido, se registra un aviso y la importación continúa. No se descargan imágenes HTTP remotas ni se copian al servidor. Los catálogos, el manifiesto y las comprobaciones positivas se guardan en caché durante la sesión: recarga Foundry después de cambiar archivos.
+
+`data/image_catalog.json` usa el formato `{ "feat": { "PHB|Inspiring Leader": "ruta" }, "species": {}, "background": {} }` (`source|name`, sin distinguir mayúsculas). Una entrada también puede ser `{ "path": "ruta", "match": "related", "note": "..." }` para marcar un mapping provisional o aproximado (`match` por defecto es `exact`). Solo debe contener rutas a archivos que ya incluya Foundry o el sistema (p. ej. `icons/...`) y mappings justificados; no añadas activos de 5etools/WotC. `ImageResolver.resolveDetailed()` devuelve `{ path, source, match, isRemote }` o `null`; `resolve()` mantiene el icono genérico como último recurso.
+
+Para añadir en el futuro un proveedor autorizado, importa `ImageResolver` desde `scripts/utils/image_resolver.js` y llama a `ImageResolver.registerProvider({ name, resolve })`. El método `resolve(context)` recibe tipo, nombre y source, entre otros datos, y debe devolver una ruta local accesible o `null`; el proveedor se consulta después del manifiesto y antes de Foundry. No hace falta modificar los importadores.
 
 El importador no inventa mecánicas. Un Item personalizado puede conservar sus reglas en la descripción sin tener todas las automatizaciones del equivalente oficial. En particular, el daño y las propiedades de combate de armas personalizadas y las reglas sin un sidecar de Foundry requieren revisión manual. La CA exportada, cuando existe, se guarda como override y por tanto prevalece sobre la CA derivada del equipo.
 
